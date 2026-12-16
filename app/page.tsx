@@ -494,7 +494,7 @@ export default function Home() {
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl p-4">
-        <div className="font-medium text-base mb-3">人員配置</div>
+        <div className="font-medium text-base mb-3">人員配置（人）</div>
         <div className="rounded-lg border border-gray-200 overflow-x-auto">
           <table className="w-full border-collapse" style={{tableLayout: 'fixed', fontSize: '13px'}}>
             <thead>
