@@ -1,37 +1,46 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 
 const HOURS = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00']
 const STAFF_HOURS = HOURS
-const CATS = ['MH', 'SS/FS', 'Pack', 'PUP pick', 'PUP pack']
+const CATS = ['MH', 'SS/FS', 'Pack']
 const GROUPS = [
-  { id: 'p1', label: '+1', bg: 'bg-red-50', border: 'border-red-200', text: 'text-red-700', rowbg: 'bg-red-50/40', headerBg: 'bg-red-100' },
-  { id: 'p2', label: '+2', bg: 'bg-yellow-50', border: 'border-yellow-200', text: 'text-yellow-700', rowbg: 'bg-yellow-50/40', headerBg: 'bg-yellow-100' },
-  { id: 'p3', label: '+3', bg: 'bg-blue-50', border: 'border-blue-200', text: 'text-blue-700', rowbg: 'bg-blue-50/40', headerBg: 'bg-blue-100' },
+  { id: 'p1', label: '+1', text: 'text-red-600', rowbg: 'bg-red-50/30', headerBg: 'bg-red-50' },
+  { id: 'p2', label: '+2', text: 'text-amber-600', rowbg: 'bg-amber-50/30', headerBg: 'bg-amber-50' },
+  { id: 'p3', label: '+3', text: 'text-blue-500', rowbg: 'bg-blue-50/30', headerBg: 'bg-blue-50' },
 ]
 
 type Residuals = { [gid: string]: { [cat: string]: number } }
 type Staff = { [cat: string]: number[] }
-type SavedData = { [hourKey: string]: { [gid: string]: { [cat: string]: number } } }
-type SavedStaff = { [hourKey: string]: { [cat: string]: number[] } }
+type SavedData = { [hourKey: string]: Residuals }
+type SavedStaff = { [hourKey: string]: Staff }
 
 const defaultResiduals: Residuals = {
-  p1: { MH: 0, 'SS/FS': 0, Pack: 0, 'PUP pick': 0, 'PUP pack': 0 },
-  p2: { MH: 0, 'SS/FS': 0, Pack: 0, 'PUP pick': 0, 'PUP pack': 0 },
-  p3: { MH: 0, 'SS/FS': 0, Pack: 0, 'PUP pick': 0, 'PUP pack': 0 },
+  p1: { MH: 0, 'SS/FS': 0, Pack: 0 },
+  p2: { MH: 0, 'SS/FS': 0, Pack: 0 },
+  p3: { MH: 0, 'SS/FS': 0, Pack: 0 },
 }
 
 const defaultStaff: Staff = {
-  MH:          [2,6,6,6,6,6,6,3,3,3,3,1,1,0],
-  'SS/FS':     [0,2,2,2,2,2,2,1,1,1,1,1,1,0],
-  Pack:        [0,6,6,6,6,6,6,6,6,3,3,3,3,0],
-  'PUP pick':  [0,2,2,2,2,2,2,2,2,1,1,1,1,0],
-  'PUP pack':  [0,2,2,2,2,2,2,2,2,1,1,1,1,0],
+  MH:      [2,6,6,6,6,6,6,3,3,3,3,1,1,0],
+  'SS/FS': [0,2,2,2,2,2,2,1,1,1,1,1,1,0],
+  Pack:    [0,6,6,6,6,6,6,6,6,3,3,3,3,0],
 }
 
-const defaultCap: { [cat: string]: number } = { MH: 40, 'SS/FS': 30, Pack: 7, 'PUP pick': 7, 'PUP pack': 7 }
+const defaultCap: { [cat: string]: number } = { MH: 40, 'SS/FS': 30, Pack: 7 }
+
+function isValidTime(t: string): boolean {
+  if (!/^\d{1,2}:\d{2}$/.test(t)) return false
+  const [h, m] = t.split(':').map(Number)
+  return h < 24 && m < 60
+}
+
+function normTime(t: string): string {
+  const [h, m] = t.split(':')
+  return h.padStart(2, '0') + ':' + m
+}
 
 function getCurrentTime(): string {
   const now = new Date()
@@ -56,6 +65,13 @@ function getHourIdxForTime(timeStr: string): number {
   return HOURS.indexOf(clamped.toString().padStart(2, '0') + ':00')
 }
 
+function friendlyError(prefix: string, message: string): string {
+  if (message.includes('snapshots') && (message.includes('schema cache') || message.includes('does not exist'))) {
+    return 'データ保存用のテーブルがありません。手順1のSQLをSupabaseで実行してください'
+  }
+  return `${prefix}: ${message}`
+}
+
 export default function Home() {
   const [currentTime, setCurrentTime] = useState(getCurrentTime)
   const [curIdx, setCurIdx] = useState(getCurrentHourIdx)
@@ -72,9 +88,16 @@ export default function Home() {
   const [showResetConfirm, setShowResetConfirm] = useState(false)
   const [showInputPopup, setShowInputPopup] = useState(false)
   const [openGroups, setOpenGroups] = useState<{ [gid: string]: boolean }>({ p1: true, p2: true, p3: true })
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  const effectiveCurIdx = manualTime !== null ? getHourIdxForTime(manualTime) : curIdx
-  const effectiveTime = manualTime ?? currentTime
+  const popupRef = useRef(false)
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => { popupRef.current = showInputPopup }, [showInputPopup])
+
+  const manualValid = manualTime !== null && isValidTime(manualTime)
+  const effectiveTime = manualValid ? normTime(manualTime as string) : currentTime
+  const effectiveCurIdx = manualValid ? getHourIdxForTime(effectiveTime) : curIdx
 
   const lastSavedHourIdx = Object.keys(savedStaff).length > 0
     ? getHourIdxForTime(Object.keys(savedStaff).sort().pop()!)
@@ -83,99 +106,79 @@ export default function Home() {
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(getCurrentTime())
-      if (manualTime === null) setCurIdx(getCurrentHourIdx())
+      setCurIdx(getCurrentHourIdx())
     }, 60000)
     return () => clearInterval(timer)
-  }, [manualTime])
-
-  const buildSavedData = useCallback((data: any[]) => {
-    const byHour: SavedData = {}
-    const times: { [hourKey: string]: string } = {}
-    data.forEach((row: any) => {
-      const hourKey = HOURS[getHourIdxForTime(row.shift_time)]
-      if (!byHour[hourKey]) byHour[hourKey] = {}
-      if (!byHour[hourKey][row.group_id]) byHour[hourKey][row.group_id] = {}
-      byHour[hourKey][row.group_id][row.category] = row.value
-      if (!times[hourKey] || row.shift_time > times[hourKey]) {
-        times[hourKey] = row.shift_time
-      }
-    })
-    return { byHour, times }
   }, [])
 
-  const loadTodayData = useCallback(async () => {
-    const today = new Date().toISOString().split('T')[0]
-    const { data } = await supabase
-      .from('residuals')
+  const loadAll = useCallback(async (applyInputs: boolean) => {
+    const { data, error } = await supabase
+      .from('snapshots')
       .select('*')
-      .gte('recorded_at', `${today}T00:00:00`)
-      .lte('recorded_at', `${today}T23:59:59`)
       .order('recorded_at', { ascending: true })
 
-    if (data && data.length > 0) {
-      const { byHour, times } = buildSavedData(data)
-      setSavedData(byHour)
-      setSavedTimes(times)
-      const latestHour = Object.keys(byHour).sort().pop()
-      if (latestHour) {
-        const latest: Residuals = JSON.parse(JSON.stringify(defaultResiduals))
-        GROUPS.forEach(g => {
-          CATS.forEach(cat => {
-            if (byHour[latestHour][g.id]?.[cat] !== undefined) {
-              latest[g.id][cat] = byHour[latestHour][g.id][cat]
-            }
-          })
-        })
-        setResiduals(latest)
-      }
+    if (error) {
+      setErrorMsg(friendlyError('読み込みできませんでした', error.message))
+      return
+    }
+    setErrorMsg(null)
+
+    const rows: any[] = data ?? []
+    const byHour: SavedData = {}
+    const staffByHour: SavedStaff = {}
+    const times: { [hourKey: string]: string } = {}
+
+    rows.forEach(r => {
+      const idx = getHourIdxForTime(r.shift_time)
+      if (idx < 0) return
+      const hk = HOURS[idx]
+      byHour[hk] = r.residuals
+      staffByHour[hk] = r.staff
+      times[hk] = r.shift_time
+    })
+
+    setSavedData(byHour)
+    setSavedStaff(staffByHour)
+    setSavedTimes(times)
+
+    if (rows.length === 0) {
+      if (applyInputs) setOpenGroups({ p1: true, p2: true, p3: true })
+      return
     }
 
-    const { data: staffData } = await supabase
-      .from('staff_allocation')
-      .select('*')
-      .gte('recorded_at', `${today}T00:00:00`)
-      .lte('recorded_at', `${today}T23:59:59`)
-      .order('recorded_at', { ascending: true })
+    if (applyInputs) {
+      const last = rows[rows.length - 1]
+      if (last.residuals) setResiduals(last.residuals)
+      if (last.staff) setStaff(last.staff)
+      if (last.cap) setCap(last.cap)
 
-    if (staffData && staffData.length > 0) {
-      const byHour: SavedStaff = {}
-      staffData.forEach((row: any) => {
-        if (!row.shift_time) return
-        const hourKey = HOURS[getHourIdxForTime(row.shift_time)]
-        if (!byHour[hourKey]) byHour[hourKey] = { MH: [], 'SS/FS': [], Pack: [], 'PUP pick': [], 'PUP pack': [] }
-        if (!byHour[hourKey][row.category]) byHour[hourKey][row.category] = []
-        byHour[hourKey][row.category][row.hour_index] = row.staff_count
+      const newOpen: { [gid: string]: boolean } = { p1: false, p2: false, p3: false }
+      let anyOpen = false
+      GROUPS.forEach(g => {
+        const hasData = Object.values(byHour).some(hourData =>
+          CATS.some(cat => (hourData?.[g.id]?.[cat] ?? 0) > 0)
+        )
+        if (hasData) { newOpen[g.id] = true; anyOpen = true }
       })
-      setSavedStaff(byHour)
-      const latestStaffHour = Object.keys(byHour).sort().pop()
-      if (latestStaffHour) {
-        const newStaff: Staff = JSON.parse(JSON.stringify(defaultStaff))
-        CATS.forEach(cat => {
-          byHour[latestStaffHour][cat]?.forEach((val, hi) => {
-            if (val !== undefined) newStaff[cat][hi] = val
-          })
-        })
-        setStaff(newStaff)
-      }
+      if (!anyOpen) { newOpen.p1 = true; newOpen.p2 = true; newOpen.p3 = true }
+      setOpenGroups(newOpen)
     }
-  }, [buildSavedData])
+  }, [])
 
-  useEffect(() => { loadTodayData() }, [loadTodayData])
+  useEffect(() => { loadAll(true) }, [loadAll])
 
   useEffect(() => {
     const channel = supabase
-      .channel('residuals-changes')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'residuals' }, async () => {
-        await loadTodayData()
-      })
-      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'residuals' }, async () => {
-        await loadTodayData()
+      .channel('snapshots-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'snapshots' }, () => {
+        if (reloadTimer.current) clearTimeout(reloadTimer.current)
+        reloadTimer.current = setTimeout(() => {
+          loadAll(!popupRef.current)
+        }, 300)
       })
       .subscribe()
     return () => { supabase.removeChannel(channel) }
-  }, [loadTodayData])
-
-  const effectiveCap = (cat: string) => cat === 'PUP pack' ? cap['Pack'] : cap[cat]
+  }, [loadAll])
 
   function calcTimeline() {
     const result: { [gid: string]: { [cat: string]: (number | null)[] } } = {}
@@ -200,6 +203,7 @@ export default function Home() {
 
       const saveTimeMin = latestSaveTime ? toMinutes(latestSaveTime) : toMinutes(effectiveTime)
       const latestSaveHourIdx = latestSavedHour ? getHourIdxForTime(latestSavedHour) : -1
+      const startIdx = latestSaveHourIdx === -1 ? effectiveCurIdx : latestSaveHourIdx
 
       HOURS.forEach((h, hi) => {
         if (hi < latestSaveHourIdx) {
@@ -225,14 +229,14 @@ export default function Home() {
         const remValues: { [gid: string]: number } = {}
         gids.forEach(gid => { remValues[gid] = startValues[gid] })
 
-        for (let step = latestSaveHourIdx; step < hi; step++) {
+        for (let step = startIdx; step < hi; step++) {
           const stepHour = HOURS[step]
-          const stepStart = step === latestSaveHourIdx ? saveTimeMin : toMinutes(stepHour)
+          const stepStart = step === startIdx ? saveTimeMin : toMinutes(stepHour)
           const stepEnd = toMinutes(HOURS[step + 1])
           const minutes = Math.max(0, stepEnd - stepStart)
           const staffIdx = STAFF_HOURS.indexOf(stepHour)
           const staffCount = staffIdx >= 0 ? (staff[cat][staffIdx] || 0) : 0
-          const processed = (staffCount * effectiveCap(cat) / 60) * minutes
+          const processed = (staffCount * cap[cat] / 60) * minutes
           let remaining = Math.max(0, processed)
           for (const gid of gids) {
             const consume = Math.min(Math.max(0, remValues[gid]), remaining)
@@ -246,20 +250,6 @@ export default function Home() {
       gids.forEach(gid => { result[gid][cat] = rows[gid] })
     })
     return result
-  }
-
-  function getCompletionTime(timeline: ReturnType<typeof calcTimeline>, gid: string, cat: string) {
-    const row = timeline[gid][cat]
-    for (let i = effectiveCurIdx; i < HOURS.length; i++) {
-      if (row[i] === 0) return HOURS[i]
-    }
-    return 'Tomorrow'
-  }
-
-  function getSummaryTime(timeline: ReturnType<typeof calcTimeline>, gid: string) {
-    const times = CATS.map(cat => getCompletionTime(timeline, gid, cat))
-    if (times.some(t => t === 'Tomorrow')) return 'Tomorrow'
-    return times.reduce((a, b) => a > b ? a : b)
   }
 
   function isSavedCell(hi: number): boolean {
@@ -280,48 +270,42 @@ export default function Home() {
     return `${cat}(件)`
   }
 
-  function catUnit(cat: string): string {
-    return cat === 'MH' || cat === 'SS/FS' ? 'OL' : '件'
-  }
-
   async function handleSave() {
+    if (manualTime !== null && !isValidTime(manualTime)) {
+      setErrorMsg('時刻は 14:30 の形式で入力してください')
+      return
+    }
     setSaving(true)
-    const saveTime = effectiveTime
-    const rows = GROUPS.flatMap(g =>
-      CATS.map(cat => ({
-        shift_time: saveTime,
-        group_id: g.id,
-        category: cat,
-        value: residuals[g.id][cat],
-      }))
-    )
-    await supabase.from('residuals').insert(rows)
-    const staffRows = CATS.flatMap(cat =>
-      staff[cat].map((count, hi) => ({
-        shift_time: saveTime,
-        category: cat,
-        hour_index: hi,
-        staff_count: count,
-      }))
-    )
-    await supabase.from('staff_allocation').insert(staffRows)
+    const { error } = await supabase.from('snapshots').insert({
+      shift_time: effectiveTime,
+      residuals,
+      staff,
+      cap,
+    })
     setSaving(false)
+    if (error) {
+      setErrorMsg(friendlyError('保存できませんでした', error.message))
+      return
+    }
+    setErrorMsg(null)
+    await loadAll(false)
     setSaved(true)
     setTimeout(() => {
       setSaved(false)
       setShowInputPopup(false)
-    }, 1200)
+    }, 1000)
   }
 
   async function handleReset() {
     setResetting(true)
-    const today = new Date().toISOString().split('T')[0]
-    await supabase.from('residuals').delete()
-      .gte('recorded_at', `${today}T00:00:00`)
-      .lte('recorded_at', `${today}T23:59:59`)
-    await supabase.from('staff_allocation').delete()
-      .gte('recorded_at', `${today}T00:00:00`)
-      .lte('recorded_at', `${today}T23:59:59`)
+    const { error } = await supabase.from('snapshots').delete().gte('recorded_at', '1970-01-01T00:00:00Z')
+    if (error) {
+      setErrorMsg(friendlyError('リセットできませんでした', error.message))
+      setResetting(false)
+      setShowResetConfirm(false)
+      return
+    }
+    setErrorMsg(null)
     setResiduals(JSON.parse(JSON.stringify(defaultResiduals)))
     setStaff(JSON.parse(JSON.stringify(defaultStaff)))
     setCap({ ...defaultCap })
@@ -329,26 +313,27 @@ export default function Home() {
     setSavedStaff({})
     setSavedTimes({})
     setManualTime(null)
+    setOpenGroups({ p1: true, p2: true, p3: true })
     setResetting(false)
     setShowResetConfirm(false)
   }
 
   const timeline = calcTimeline()
 
+  const errorBanner = errorMsg ? (
+    <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg px-4 py-2 mb-3">
+      {errorMsg}
+    </div>
+  ) : null
+
   return (
-    <main className="p-6 max-w-screen-xl mx-auto" style={{fontSize: '17px'}}>
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-2xl font-medium">Parcel Workload</h1>
-        <button onClick={() => setShowResetConfirm(true)} className="text-sm text-red-500 border border-red-200 px-4 py-1.5 rounded-lg hover:bg-red-50">
-          🔄 リセット
-        </button>
-      </div>
+    <main className="p-6 max-w-screen-xl mx-auto" style={{fontSize: '15px'}}>
 
       {showResetConfirm && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-6 shadow-xl max-w-sm w-full mx-4">
             <h2 className="text-base font-medium mb-2">本当にリセットしますか？</h2>
-            <p className="text-sm text-gray-500 mb-4">今日のすべての保存データが削除されます。この操作は取り消せません。</p>
+            <p className="text-sm text-gray-500 mb-4">保存したすべてのデータが削除されます。この操作は取り消せません。</p>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setShowResetConfirm(false)} className="px-4 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50">キャンセル</button>
               <button onClick={handleReset} disabled={resetting} className="px-4 py-2 text-sm bg-red-500 text-white rounded-lg hover:bg-red-600 disabled:opacity-50">
@@ -382,7 +367,7 @@ export default function Home() {
             <div className="grid grid-cols-3 gap-3 mb-4">
               {GROUPS.map(g => (
                 <div key={g.id}>
-                  <div className={`text-sm font-medium px-2 py-1 rounded mb-2 text-center ${g.bg} ${g.text}`}>{g.label}</div>
+                  <div className={`text-sm font-medium px-2 py-1 rounded mb-2 text-center ${g.headerBg} ${g.text}`}>{g.label}</div>
                   {CATS.map(cat => (
                     <div key={cat} className="mb-2">
                       <div className="text-xs text-gray-500 mb-1">{catLabel(cat)}</div>
@@ -401,73 +386,79 @@ export default function Home() {
                 </div>
               ))}
             </div>
-            <button onClick={handleSave} className="w-full bg-blue-600 text-white text-sm py-2.5 rounded-lg hover:bg-blue-700">
+            {errorBanner}
+            <button onClick={handleSave} disabled={saving} className="w-full bg-blue-600 text-white text-sm py-2.5 rounded-lg hover:bg-blue-700 disabled:opacity-60">
               {saving ? '保存中...' : saved ? '✓ 保存しました' : '💾 保存'}
             </button>
           </div>
         </div>
       )}
 
-      {/* 上段：推定能力 + 入力ボタン横並び */}
-      <div className="flex gap-3 mb-4 items-stretch">
-        <div className="bg-white border border-gray-200 rounded-xl p-4 flex-1">
-          <div className="text-sm text-gray-500 mb-3">⚡ 推定能力</div>
-          <div className="grid grid-cols-5 gap-2">
-            {(['MH', 'SS/FS', 'Pack', 'PUP pick'] as string[]).map(cat => (
+      <div className="grid gap-3 mb-4 items-stretch" style={{gridTemplateColumns: '2fr 3fr 2fr'}}>
+        <div className="flex items-center">
+          <h1 className="text-2xl font-medium">Parcel Workload</h1>
+        </div>
+
+        <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <div className="text-xs text-gray-500 mb-2">⚡ 推定能力</div>
+          <div className="grid grid-cols-3 gap-2">
+            {CATS.map(cat => (
               <div key={cat} className="text-center">
-                <div className="text-xs text-gray-400 mb-1">{cat}{cat === 'MH' || cat === 'SS/FS' ? '(OL)' : '(件)'}</div>
+                <div className="text-xs text-gray-400 mb-1">{cat === 'Pack' ? `${cat}(件)` : `${cat}(OL)`}</div>
                 <input
                   type="number" min={1}
-                  className="w-full border border-gray-200 rounded-lg px-1 py-2 text-sm text-center"
+                  className="w-full border border-gray-200 rounded-lg px-1 py-1.5 text-sm text-center"
                   value={cap[cat]}
-                  onChange={e => {
-                    const val = parseInt(e.target.value) || 1
-                    setCap(prev => ({
-                      ...prev,
-                      [cat]: val,
-                      ...(cat === 'Pack' ? { 'PUP pack': val } : {})
-                    }))
-                  }}
+                  onChange={e => setCap(prev => ({ ...prev, [cat]: parseInt(e.target.value) || 1 }))}
                 />
               </div>
             ))}
-            <div className="text-center">
-              <div className="text-xs text-gray-400 mb-1">PUP pack(件)</div>
-              <div className="w-full border border-gray-100 rounded-lg px-1 py-2 text-sm text-center bg-gray-50 text-gray-400">{cap['Pack']}</div>
-            </div>
           </div>
         </div>
-        <button
-          onClick={() => setShowInputPopup(true)}
-          className="bg-blue-600 text-white text-base px-8 rounded-xl hover:bg-blue-700 flex items-center justify-center gap-2 whitespace-nowrap"
-        >
-          📦 残件数を入力
-        </button>
+
+        <div className="flex flex-col gap-2">
+          <button
+            onClick={() => setShowInputPopup(true)}
+            className="bg-blue-600 text-white text-base py-3 rounded-xl hover:bg-blue-700 flex items-center justify-center gap-2 flex-1"
+          >
+            📦 残件数を入力
+          </button>
+          <button
+            onClick={() => setShowResetConfirm(true)}
+            className="text-sm text-red-400 border border-red-100 py-1.5 rounded-lg hover:bg-red-50"
+          >
+            🔄 リセット
+          </button>
+        </div>
       </div>
 
-      {/* 推移テーブル */}
+      {!showInputPopup && errorBanner}
+
       <div className="bg-white border border-gray-200 rounded-xl p-4 mb-3">
         <div className="font-medium text-base mb-1">時間別推移テーブル</div>
-        <div className="text-xs mb-3"><span className="text-gray-700">黒字＝保存済み</span><span className="text-blue-500 ml-2">青字＝予測</span></div>
-        <div className="overflow-x-auto">
+        <div className="text-xs mb-3">
+          <span className="text-gray-700">黒字＝保存済み</span>
+          <span className="text-blue-500 ml-2">青字＝予測</span>
+        </div>
+        <div className="rounded-lg border border-gray-200 overflow-x-auto">
           <table className="w-full border-collapse" style={{tableLayout: 'fixed', fontSize: '13px'}}>
             <thead>
-              <tr>
+              <tr style={{borderBottom: '1px solid #e5e7eb'}}>
                 <th className="text-left py-2 px-1 text-gray-400 font-normal" style={{width: '80px'}}></th>
                 {HOURS.map((h, i) => (
-                  <th key={h} className={`py-1 px-0 text-center font-normal text-sm ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700 rounded' : 'text-gray-400'}`} style={{width: '62px'}}>
+                  <th key={h} className={`py-1 px-0 text-center font-normal text-sm ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700' : 'text-gray-400'}`} style={{width: '62px', borderLeft: '1px solid #f0f0f0'}}>
                     <div>{h}</div>
-                    {savedTimes[h] && <div className="text-xs text-blue-400">{savedTimes[h]}</div>}
+                    {savedTimes[h] && <div className="text-xs font-bold text-gray-700">{savedTimes[h]}</div>}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {GROUPS.map(g => (
-                <>
+                <Fragment key={g.id}>
                   <tr
-                    key={`${g.id}-header`}
                     className={`${g.headerBg} cursor-pointer`}
+                    style={{borderTop: '1px solid #e5e7eb'}}
                     onClick={() => setOpenGroups(prev => ({ ...prev, [g.id]: !prev[g.id] }))}
                   >
                     <td colSpan={HOURS.length + 1} className={`py-2 px-2 font-medium text-sm ${g.text}`}>
@@ -475,13 +466,13 @@ export default function Home() {
                     </td>
                   </tr>
                   {openGroups[g.id] && CATS.map(cat => (
-                    <tr key={`${g.id}-${cat}`} className={g.rowbg}>
-                      <td className={`py-2 px-1 font-medium text-sm whitespace-nowrap ${g.text}`} style={{width: '80px'}}>
+                    <tr key={`${g.id}-${cat}`} className={g.rowbg} style={{borderBottom: '1px solid #f3f4f6'}}>
+                      <td className={`py-2 px-1 font-medium text-sm whitespace-nowrap ${g.text}`} style={{width: '80px', borderRight: '1px solid #f0f0f0'}}>
                         <span style={{display: 'inline-block', width: '28px'}}></span>
                         <span>{cat}</span>
                       </td>
                       {timeline[g.id][cat].map((val, i) => (
-                        <td key={i} className={`py-1 px-1 text-center ${i === effectiveCurIdx ? 'bg-blue-50' : ''}`} style={{fontSize: '15px'}}>
+                        <td key={i} className={`py-1 px-1 text-center ${i === effectiveCurIdx ? 'bg-blue-50' : ''}`} style={{fontSize: '15px', borderLeft: '1px solid #f3f4f6'}}>
                           {val === null ? '' : (
                             <span className={
                               val === 0 ? 'text-green-600 font-semibold'
@@ -495,36 +486,35 @@ export default function Home() {
                       ))}
                     </tr>
                   ))}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* 人員配置 */}
       <div className="bg-white border border-gray-200 rounded-xl p-4">
         <div className="font-medium text-base mb-3">人員配置</div>
-        <div className="overflow-x-auto">
+        <div className="rounded-lg border border-gray-200 overflow-x-auto">
           <table className="w-full border-collapse" style={{tableLayout: 'fixed', fontSize: '13px'}}>
             <thead>
-              <tr>
+              <tr style={{borderBottom: '1px solid #e5e7eb'}}>
                 <th className="text-left py-2 px-1 text-gray-400 font-normal" style={{width: '80px'}}></th>
                 {STAFF_HOURS.map((h, i) => (
-                  <th key={h} className={`py-2 px-0 text-center font-normal text-sm ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700 rounded' : 'text-gray-400'}`} style={{width: '62px'}}>{h}</th>
+                  <th key={h} className={`py-2 px-0 text-center font-normal text-sm ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700' : 'text-gray-400'}`} style={{width: '62px', borderLeft: '1px solid #f0f0f0'}}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {CATS.map(cat => (
-                <tr key={cat}>
-                  <td className="py-2 px-1 font-medium text-sm text-gray-600 whitespace-nowrap" style={{width: '80px'}}>{cat}</td>
+                <tr key={cat} style={{borderBottom: '1px solid #f3f4f6'}}>
+                  <td className="py-2 px-1 font-medium text-sm text-gray-600 whitespace-nowrap" style={{width: '80px', borderRight: '1px solid #f0f0f0'}}>{cat}</td>
                   {staff[cat].map((val, hi) => {
                     const isPast = isStaffPast(hi)
                     const isSaved = isStaffSaved(hi)
                     const isLast = hi === HOURS.length - 1
                     return (
-                      <td key={hi} className={`py-1 px-1 text-center ${hi === effectiveCurIdx ? 'bg-blue-50' : ''}`}>
+                      <td key={hi} className={`py-1 px-1 text-center ${hi === effectiveCurIdx ? 'bg-blue-50' : ''}`} style={{borderLeft: '1px solid #f3f4f6'}}>
                         {isLast ? (
                           <span className="text-gray-200">—</span>
                         ) : isPast && !isSaved ? (
