@@ -24,9 +24,9 @@ const defaultResiduals: Residuals = {
 }
 
 const defaultStaff: Staff = {
-  MH:      [2,4,4,4,4,4,4,3,3,3,3,1,1,0],
+  MH:      [2,6,6,6,6,6,6,3,3,3,3,1,1,0],
   'SS/FS': [0,2,2,2,2,2,2,1,1,1,1,1,1,0],
-  Pack:    [0,4,4,4,4,4,4,4,4,3,3,3,3,0],
+  Pack:    [0,6,6,6,6,6,6,6,6,3,3,3,3,0],
 }
 
 const defaultCap: { [cat: string]: number } = { MH: 40, 'SS/FS': 30, Pack: 7 }
@@ -333,7 +333,7 @@ export default function Home() {
   const timeline = calcTimeline()
 
   return (
-    <main className="p-6 max-w-screen-xl mx-auto" style={{fontSize: '17px'}}>
+    <main className="p-6 max-w-screen-xl mx-auto text-base">
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-2xl font-medium">Parcel Workload</h1>
         <button onClick={() => setShowResetConfirm(true)} className="text-sm text-red-500 border border-red-200 px-4 py-1.5 rounded-lg hover:bg-red-50">
@@ -372,9 +372,10 @@ export default function Home() {
                 type="text"
                 placeholder="HH:MM"
                 className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm font-medium w-24 text-center"
-                value={manualTime ?? currentTime}
-                onChange={e => setManualTime(e.target.value)}
+                value={manualTime ?? ''}
+                onChange={e => setManualTime(e.target.value === '' ? null : e.target.value)}
               />
+              <span className="text-sm text-gray-400">（{currentTime}）</span>
               {manualTime !== null && (
                 <button onClick={() => setManualTime(null)} className="text-xs text-blue-500 underline ml-auto">現在時刻に戻す</button>
               )}
@@ -460,16 +461,16 @@ export default function Home() {
         })}
 
         {/* 推定能力 + 入力ボタン */}
-        <div className="flex flex-col gap-3 h-full">
-          <div className="bg-white border border-gray-200 rounded-xl p-4 flex-1 flex flex-col justify-center">
-            <div className="text-sm text-gray-500 mb-3">⚡ 推定能力</div>
-            <div className="grid grid-cols-3 gap-2">
+        <div className="flex flex-col gap-2">
+          <div className="bg-white border border-gray-200 rounded-xl p-3">
+            <div className="text-xs text-gray-500 mb-2">⚡ 推定能力</div>
+            <div className="grid grid-cols-3 gap-1.5">
               {CATS.map(cat => (
                 <div key={cat} className="text-center">
-                  <div className="text-xs text-gray-400 mb-1">{cat}</div>
+                  <div className="text-[10px] text-gray-400 mb-1">{cat}</div>
                   <input
                     type="number" min={1}
-                    className="w-full border border-gray-200 rounded-lg px-1 py-2 text-sm text-center"
+                    className="w-full border border-gray-200 rounded px-1 py-1 text-xs text-center"
                     value={cap[cat]}
                     onChange={e => setCap(prev => ({ ...prev, [cat]: parseInt(e.target.value) || 1 }))}
                   />
@@ -479,7 +480,7 @@ export default function Home() {
           </div>
           <button
             onClick={() => setShowInputPopup(true)}
-            className="bg-blue-600 text-white text-base py-4 rounded-xl hover:bg-blue-700 flex items-center justify-center gap-2 flex-1"
+            className="bg-blue-600 text-white text-sm py-2.5 rounded-xl hover:bg-blue-700 flex items-center justify-center gap-2"
           >
             📦 残件数を入力
           </button>
@@ -491,12 +492,12 @@ export default function Home() {
         <div className="font-medium text-base mb-1">時間別推移テーブル</div>
         <div className="text-xs mb-3"><span className="text-gray-700">黒字＝保存済み</span><span className="text-blue-500 ml-2">青字＝予測</span></div>
         <div className="overflow-x-auto">
-          <table className="text-sm w-full border-collapse" style={{tableLayout: 'fixed'}}>
+          <table className="text-sm w-full border-collapse">
             <thead>
               <tr>
-                <th className="text-left py-2 px-1 text-gray-400 font-normal" style={{width: '80px'}}></th>
+                <th className="text-left py-2 px-2 text-gray-400 font-normal w-24"></th>
                 {HOURS.map((h, i) => (
-                  <th key={h} className={`py-1 px-0 text-center font-normal text-sm ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700 rounded' : 'text-gray-400'}`} style={{width: '62px'}}>
+                  <th key={h} className={`py-1 px-2 text-center font-normal w-14 ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700 rounded' : 'text-gray-400'}`}>
                     <div>{h}</div>
                     {savedTimes[h] && <div className="text-xs text-blue-400">{savedTimes[h]}</div>}
                   </th>
@@ -506,17 +507,14 @@ export default function Home() {
             <tbody>
               {GROUPS.map(g => CATS.map(cat => (
                 <tr key={`${g.id}-${cat}`} className={g.rowbg}>
-                  <td className={`py-2 px-1 font-medium text-sm whitespace-nowrap ${g.text}`} style={{width: '80px'}}>
-                    <span style={{display: 'inline-block', width: '32px'}}>{cat === 'MH' ? g.label : ''}</span>
-                    <span>{cat}</span>
-                  </td>
+                  <td className={`py-1.5 px-2 font-medium text-sm ${g.text}`}>{g.label} {cat}</td>
                   {timeline[g.id][cat].map((val, i) => (
-                    <td key={i} className={`py-1 px-1 text-center ${i === effectiveCurIdx ? 'bg-blue-50' : ''}`} style={{fontSize: '15px'}}>
+                    <td key={i} className={`py-1.5 px-2 text-center text-sm ${i === effectiveCurIdx ? 'bg-blue-50' : ''}`}>
                       {val === null ? '' : (
                         <span className={
-                          val === 0 ? 'text-green-600 font-semibold'
-                          : isSavedCell(i) ? 'text-gray-700 font-semibold'
-                          : 'text-blue-500 font-medium'
+                          val === 0 ? 'text-green-600 font-medium'
+                          : isSavedCell(i) ? 'text-gray-700 font-medium'
+                          : 'text-blue-500'
                         }>
                           {val}
                         </span>
@@ -534,19 +532,19 @@ export default function Home() {
       <div className="bg-white border border-gray-200 rounded-xl p-4">
         <div className="font-medium text-base mb-3">人員配置</div>
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse" style={{tableLayout: 'fixed', fontSize: '13px'}}>
-                <thead>
-                  <tr>
-                    <th className="text-left py-2 px-1 text-gray-400 font-normal" style={{width: '6%'}}></th>
-                    {HOURS.map((h, i) => (
-                      <th key={h} className={`py-1 px-0 text-center font-normal ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700 rounded' : 'text-gray-400'}`} style={{width: '6.7%'}}>{h}</th>
+          <table className="text-sm w-full border-collapse">
+            <thead>
+              <tr>
+                <th className="text-left py-2 px-2 text-gray-400 font-normal w-16"></th>
+                {STAFF_HOURS.map((h, i) => (
+                  <th key={h} className={`py-2 px-2 text-center font-normal w-14 ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700 rounded' : 'text-gray-400'}`}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {CATS.map(cat => (
                 <tr key={cat}>
-                  <td className="py-2 px-2 font-medium text-base text-gray-600">{cat}</td>
+                  <td className="py-1.5 px-2 font-medium text-sm text-gray-600">{cat}</td>
                   {staff[cat].map((val, hi) => {
                     const isPast = isStaffPast(hi)
                     const isSaved = isStaffSaved(hi)
@@ -561,14 +559,13 @@ export default function Home() {
                           <input
                             type="number" min={0} max={99}
                             disabled={isPast}
-                            className={`w-full border rounded px-1 py-1.5 text-center font-medium
+                            className={`w-12 border rounded px-1 py-1 text-center text-sm font-medium
                               ${isPast ? 'bg-gray-50 border-gray-100 text-gray-700' :
                                 isSaved ? 'border-gray-200 text-gray-700' :
                                 hi === effectiveCurIdx ? 'border-blue-300 bg-blue-50 text-blue-500' :
                                 'border-gray-200 text-blue-500'}
                             `}
                             value={val}
-                            style={{fontSize: '17px'}}
                             onFocus={e => !isPast && e.target.select()}
                             onChange={e => {
                               if (isPast) return
