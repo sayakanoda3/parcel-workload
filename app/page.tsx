@@ -24,9 +24,9 @@ const defaultResiduals: Residuals = {
 }
 
 const defaultStaff: Staff = {
-  MH:      [2,6,6,6,6,6,6,3,3,3,3,1,1,0],
+  MH:      [2,2,2,2,2,2,2,3,3,3,3,1,1,0],
   'SS/FS': [0,2,2,2,2,2,2,1,1,1,1,1,1,0],
-  Pack:    [0,6,6,6,6,6,6,6,6,3,3,3,3,0],
+  Pack:    [0,3,3,3,3,3,3,3,3,3,3,3,3,0],
 }
 
 const defaultCap: { [cat: string]: number } = { MH: 40, 'SS/FS': 30, Pack: 7 }
@@ -447,8 +447,8 @@ export default function Home() {
                 <th className="text-left py-2 px-1 text-gray-400 font-normal" style={{width: '80px'}}></th>
                 {HOURS.map((h, i) => (
                   <th key={h} className={`py-1 px-0 text-center font-normal text-sm ${i === effectiveCurIdx ? 'bg-blue-100 text-blue-700' : 'text-gray-400'}`} style={{width: '62px', borderLeft: '1px solid #f0f0f0'}}>
-                    <div>{h}</div>
-                    {savedTimes[h] && <div className="text-xs font-bold text-gray-700">{savedTimes[h]}</div>}
+                    <div className="text-gray-900">{h}</div>
+{savedTimes[h] && <div className="text-xs font-bold text-blue-500">{savedTimes[h]}</div>}
                   </th>
                 ))}
               </tr>
